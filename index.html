@@ -152,7 +152,7 @@ const NAMES=['A. Rossi','L. Meyer','K. Tanaka','M. Silva','J. Carter','P. Dubois
 const paint=car.children.filter(m=>m.isMesh).map(m=>[m,m.material.color.getHex()]);
 const sel={team:0,driver:0,track:0,field:0,laps:0,assist:0};
 const LAPS=[3,5,10];
-let T=0,mark=0,best=0,last1=0,top=-1,tick=0,snd,done=0,shake=0,twitch=0,was=0,audio;
+let T=0,mark=0,bestLap=0,last1=0,maxLap=-1,tick=0,snd,done=0,shake=0,twitch=0,was=0,audio;
 const FIELD=[5,11,19];
 let rivals=[],prof=[],seg=1,lap=-1,lastIdx=0,count=0,inside=false;
 // cockpit interior
@@ -189,7 +189,7 @@ function grid(){
   const slot=k=>({f:-(10+k*7)/seg,lane:k%2?3:-3});
   rivals=others.map((n,k)=>{const m=rivalModel(n>>1);scene.add(m);return {m,...slot(k),v:0,pace:.98-k*.006,name:NAMES[n]+' ('+TEAMS[n>>1][0]+')',end:0,slide:0,spin:0,yaw:0}});
   const me=slot(rivals.length),w=at(me.f);
-  x=w.p.x+w.n.x*me.lane;z=w.p.z+w.n.z*me.lane;h=w.yaw;idx=lastIdx=w.i;lap=-1;count=3.5;done=shake=twitch=was=T=mark=best=last1=tick=0;top=-1;
+  x=w.p.x+w.n.x*me.lane;z=w.p.z+w.n.z*me.lane;h=w.yaw;idx=lastIdx=w.i;lap=-1;count=3.5;done=shake=twitch=was=T=mark=bestLap=last1=tick=0;maxLap=-1;
   drive(0);
 }
 function crash(f){
@@ -242,7 +242,7 @@ const time=t=>t?Math.floor(t/60)+':'+(t%60).toFixed(2).padStart(5,'0'):'--';
 function results(){
   const all=[...rivals.map(c=>({n:c.name,end:c.end,f:c.f})),{n:'YOU',end:mark,f:lap*N+idx}];
   all.sort((a,b)=>a.end&&b.end?a.end-b.end:a.end?-1:b.end?1:b.f-a.f);
-  document.getElementById('res').textContent=all.map((e,i)=>(i+1)+'.  '+e.n+'   '+(e.end?time(e.end):'racing')).join('\n')+'\nYour best lap '+time(best);
+  document.getElementById('res').textContent=all.map((e,i)=>(i+1)+'.  '+e.n+'   '+(e.end?time(e.end):'racing')).join('\n')+'\nYour best lap '+time(bestLap);
 }
 function drive(dt){
   const mine={f:lap*N+idx,lane:(x-pts[idx].x)*sides[idx].x+(z-pts[idx].z)*sides[idx].z,v:Math.abs(vx)};
@@ -359,7 +359,7 @@ function loop(now){
   const d=-steer*Math.min(.5,40/Math.max(vx*vx,1)+.06);
   if(racing){count-=dt;if(count<=0){T+=dt;drive(dt)}}
   if(idx<N*.2&&lastIdx>N*.8)lap++;if(idx>N*.8&&lastIdx<N*.2)lap--;lastIdx=idx;
-  if(lap>top){top=lap;if(lap>0){last1=T-mark;mark=T;if(!best||last1<best)best=last1}}
+  if(lap>maxLap){maxLap=lap;if(lap>0){last1=T-mark;mark=T;if(!bestLap||last1<bestLap)bestLap=last1}}
   hand.rotation.z=steer*1.9;
   if(racing&&!done&&lap>=LAPS[sel.laps])done=1+rivals.filter(c=>c.f>=LAPS[sel.laps]*N).length;
   if(done){gas=false;brake=vx>1}
@@ -384,7 +384,7 @@ function loop(now){
   const gear=1+[20,33,45,56,66].filter(t=>vx>t).length;
   document.getElementById('msg').textContent=!racing?'':count>0?Math.min(3,Math.ceil(count)):count>-1?'GO':'';
   const place=done||1+rivals.filter(c=>c.f>lap*N+idx).length;
-  hud.textContent=racing?'P'+place+'/'+(rivals.length+1)+'  Lap '+Math.min(LAPS[sel.laps],Math.max(1,lap+1))+'/'+LAPS[sel.laps]+'  '+Math.round(Math.abs(vx)*3.6)+' km/h   Gear '+(rev?'R':gear)+'   '+fps+' FPS\nLap '+time(count>0?0:T-mark)+'  Last '+time(last1)+'  Best '+time(best):'';
+  hud.textContent=racing?'P'+place+'/'+(rivals.length+1)+'  Lap '+Math.min(LAPS[sel.laps],Math.max(1,lap+1))+'/'+LAPS[sel.laps]+'  '+Math.round(Math.abs(vx)*3.6)+' km/h   Gear '+(rev?'R':gear)+'   '+fps+' FPS\nLap '+time(count>0?0:T-mark)+'  Last '+time(last1)+'  Best '+time(bestLap):'';
   if(done)document.getElementById('msg').textContent='Finished P'+done;
   if(shake>.01){cam.position.x+=(Math.random()-.5)*shake*.5;cam.position.y+=(Math.random()-.5)*shake*.5;shake*=Math.exp(-dt*7)}
   const rg6=[0,20,33,45,56,66,82],g0=Math.min(5,[20,33,45,56,66].filter(t=>vx>t).length);
