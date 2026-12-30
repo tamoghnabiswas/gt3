@@ -18,7 +18,7 @@ canvas{display:block}
 .row{display:flex;align-items:center;justify-content:space-between;margin:8px 0;text-align:center}
 .row button{width:48px;height:44px;font-size:18px}
 #go{width:100%;height:48px;font-size:20px;background:#ffb000;border:0;border-radius:6px}
-#full{right:16px}#back{position:fixed;top:8px;right:130px;padding:10px}
+#full{right:16px}#view{position:fixed;top:8px;right:200px;padding:10px}#msg{position:fixed;top:22%;width:100%;text-align:center;color:#ffb000;font-size:64px;text-shadow:0 2px 6px #000;pointer-events:none}#back{position:fixed;top:8px;right:130px;padding:10px}
 @media (orientation:portrait) and (pointer:coarse){#turn{display:flex}}
 </style>
 </head>
@@ -27,12 +27,13 @@ canvas{display:block}
 <button id="full">Full screen</button>
 <svg id="wheel" viewBox="-50 -50 100 100"><circle r="42" fill="#0004" stroke="#fff" stroke-width="10"/><path d="M-40 0H40M0 0V40" stroke="#fff" stroke-width="7"/><circle r="11" fill="#c4151c"/><path d="M0 -47V-37" stroke="#ffb000" stroke-width="6"/></svg>
 <button class="b" id="brake">Brake</button><button class="b" id="gas">Gas</button>
-<button id="back">Menu</button>
+<button id="back">Menu</button><button id="view">View</button><div id="msg"></div>
 <div id="menu"><h1>GT3 Racer</h1>
 <div class="row"><button data-k="team" data-d="-1">◀</button><span id="team"></span><button data-k="team" data-d="1">▶</button></div>
 <div class="row"><button data-k="driver" data-d="-1">◀</button><span id="driver"></span><button data-k="driver" data-d="1">▶</button></div>
 <div class="row"><button data-k="track" data-d="1">◀</button><span id="track"></span><button data-k="track" data-d="1">▶</button></div>
-<button id="go">Drive</button></div>
+<div class="row"><button data-k="field" data-d="-1">◀</button><span id="field"></span><button data-k="field" data-d="1">▶</button></div>
+<button id="go">Race</button></div>
 <div id="turn">Turn your phone sideways</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
@@ -134,8 +135,67 @@ document.getElementById('full').onclick=async()=>{
 const TEAMS=[['Vortex',0xc4151c,0x16161a],['Falcon',0xf2c500,0x16161a],['Titan',0x1747b5,0xf2f2f2],['Nova',0xc3c9ce,0x0f7c80],['Cobra',0x116b37,0xc9a227],['Apex',0xf26a10,0x555a60],['Bolt',0x6a2ca0,0xf2f2f2],['Manta',0x18181c,0x00c8e0],['Rhino',0xf4f4f4,0xc4151c],['Comet',0x14245c,0xf0609a]];
 const NAMES=['A. Rossi','L. Meyer','K. Tanaka','M. Silva','J. Carter','P. Dubois','R. Sharma','E. Novak','S. Berg','D. Okafor','T. Vidal','N. Kowal','F. Marino','H. Larsen','C. Ortiz','V. Petrov','B. Walsh','I. Haddad','O. Lind','Y. Chen'];
 const paint=car.children.filter(m=>m.isMesh).map(m=>[m,m.material.color.getHex()]);
-const sel={team:0,driver:0,track:0};
+const sel={team:0,driver:0,track:0,field:0};
+const FIELD=[5,11,19];
+let rivals=[],prof=[],seg=1,lap=-1,lastIdx=0,count=0,inside=false;
+// cockpit interior
+const pit=new THREE.Group();car.add(pit);
+box(1.9,.22,.35,0x111114,0,.9,.4,pit);
+const hood=box(1.9,.08,1.7,red,0,.86,1.45,pit);
+box(1.9,.08,.12,0x111114,0,1.68,.15,pit);
+for(const k of [-1,1]){const a=box(.08,.85,.08,0x111114,k*.93,1.32,.28,pit);a.rotation.x=-.3;box(.1,.45,1.3,0x1c1c20,k*.96,.8,-.3,pit)}
+const hand=new THREE.Group();hand.position.set(.35,.96,.18);pit.add(hand);
+hand.add(new THREE.Mesh(new THREE.TorusGeometry(.17,.028,8,24),new THREE.MeshLambertMaterial({color:0x222226})));
+box(.32,.04,.03,0x999999,0,0,0,hand);box(.04,.05,.03,0xffb000,0,.17,-.02,hand);
+const body=car.children.filter(m=>m!==pit);
+function view(on){inside=on;pit.visible=on;body.forEach(m=>m.visible=!on);cam.near=on?.08:.5;cam.updateProjectionMatrix()}
+view(false);
+document.getElementById('view').onclick=()=>view(!inside);
+
+// AI cars: light models, shape varies by team
+function rivalModel(t){
+  const [,a,b]=TEAMS[t],g=new THREE.Group();g.rotation.order='YXZ';
+  const long=4.3+(t%3)*.2,cab=-.8+(t%4)*.2;
+  box(2,.55,long,a,0,.65,0,g);box(1.6,.5,1.4+(t%2)*.4,b,0,1.15,cab,g);
+  box(2.1,.1,.5,b,0,1.25+(t%5)*.08,-long/2+.15,g);
+  for(const k of [1.4,-1.4])box(2.3,.75,.75,0x16161a,0,.4,k,g);
+  return g;
+}
+const at=f=>{const i=((Math.floor(f)%N)+N)%N,j=(i+1)%N,u=f-Math.floor(f);return {p:pts[i].clone().lerp(pts[j],u),n:sides[i],yaw:Math.atan2(pts[j].x-pts[i].x,pts[j].z-pts[i].z),i}};
+function grid(){
+  rivals.forEach(c=>{scene.remove(c.m);c.m.traverse(o=>{if(o.geometry){o.geometry.dispose();o.material.dispose()}})});
+  let len=0;for(let i=0;i<N;i++)len+=pts[i].distanceTo(pts[(i+1)%N]);seg=len/N;
+  // safe speed from corner radius, then braking distance
+  prof=pts.map((p,i)=>{let turn=at(i+4).yaw-at(i-4).yaw;turn=Math.abs(Math.atan2(Math.sin(turn),Math.cos(turn)));return Math.min(72,Math.sqrt(14*8*seg/Math.max(turn,.001)))});
+  for(let k=2*N;k>0;k--){const i=k%N;prof[i]=Math.min(prof[i],Math.sqrt(prof[(i+1)%N]**2+20*seg))}
+  const own=sel.team*2+sel.driver,others=[...Array(20).keys()].filter(n=>n!==own).slice(0,FIELD[sel.field]);
+  const slot=k=>({f:-(10+k*7)/seg,lane:k%2?3:-3});
+  rivals=others.map((n,k)=>{const m=rivalModel(n>>1);scene.add(m);return {m,...slot(k),v:0,pace:.98-k*.006}});
+  const me=slot(rivals.length),w=at(me.f);
+  x=w.p.x+w.n.x*me.lane;z=w.p.z+w.n.z*me.lane;h=w.yaw;idx=lastIdx=w.i;lap=-1;count=3.5;
+  drive(0);
+}
+function drive(dt){
+  const mine={f:lap*N+idx,lane:(x-pts[idx].x)*sides[idx].x+(z-pts[idx].z)*sides[idx].z,v:Math.abs(vx)};
+  for(const c of rivals){
+    let goal=prof[((Math.floor(c.f)%N)+N)%N]*c.pace,want=c.lane;
+    for(const o of [...rivals,mine]){
+      if(o===c)continue;
+      let gap=((o.f-c.f)%N+N*1.5)%N-N/2;gap*=seg;
+      if(gap>0&&gap<16&&Math.abs(o.lane-c.lane)<2.6){want=o.lane>0?o.lane-3.6:o.lane+3.6;if(gap<7)goal=Math.min(goal,o.v*.95)}
+    }
+    c.v+=Math.max(-14*dt,Math.min(Math.min(9,285/Math.max(c.v,1))*dt-.0009*c.v*c.v*dt,goal-c.v));
+    c.v=Math.max(0,c.v);c.f+=c.v*dt/seg;
+    c.lane+=Math.max(-3*dt,Math.min(3*dt,Math.max(-5,Math.min(5,want))-c.lane));
+    const w=at(c.f);
+    c.m.position.set(w.p.x+w.n.x*c.lane,w.p.y,w.p.z+w.n.z*c.lane);
+    c.m.rotation.set(-Math.atan((pts[(w.i+1)%N].y-pts[w.i].y)/seg),w.yaw,0);
+    const ddx=x-c.m.position.x,ddz=z-c.m.position.z,dist=Math.hypot(ddx,ddz);
+    if(dist<2.6&&dist>.01){const push=(2.6-dist)/dist;x+=ddx*push;z+=ddz*push;vx*=.985;c.v*=.99}
+  }
+}
 function show(){
+  document.getElementById('field').textContent=FIELD[sel.field]+' AI cars';
   document.getElementById('track').textContent=['Test loop','Monza style'][sel.track];
   const [name,a,b]=TEAMS[sel.team],n=sel.team*2+sel.driver;
   document.getElementById('team').textContent='Team '+name;
@@ -144,10 +204,10 @@ function show(){
 }
 let x,z,h,vx,vy,r,steer,idx,ax=0,racing=false,hold=0,rev=false;
 buildTrack(0);
-function reset(){x=pts[0].x;z=pts[0].z;vx=vy=r=steer=idx=ax=hold=0;rev=false;h=Math.atan2(pts[1].x-x,pts[1].z-z)}
-for(const el of document.querySelectorAll('[data-k]'))el.onclick=()=>{const k=el.dataset.k,n=k==='team'?10:2;sel[k]=(sel[k]+Number(el.dataset.d)+n)%n;show();if(k==='track'){buildTrack(sel.track);reset()}};
-const menu=document.getElementById('menu'),controls=[wheelEl,...document.querySelectorAll('.b'),document.getElementById('back')];
-function setRacing(on){racing=on;menu.style.display=on?'none':'block';controls.forEach(e=>e.style.display=on?'':'none');reset();cam.position.set(x-Math.sin(h)*9,4,z-Math.cos(h)*9)}
+function reset(){x=pts[0].x;z=pts[0].z;vx=vy=r=steer=idx=ax=hold=0;rev=false;grid()}
+for(const el of document.querySelectorAll('[data-k]'))el.onclick=()=>{const k=el.dataset.k,n=k==='team'?10:k==='field'?3:2;sel[k]=(sel[k]+Number(el.dataset.d)+n)%n;show();if(k==='track')buildTrack(sel.track);reset()};
+const menu=document.getElementById('menu'),controls=[wheelEl,...document.querySelectorAll('.b'),document.getElementById('back'),document.getElementById('view')];
+function setRacing(on){racing=on;if(!on)view(false);menu.style.display=on?'none':'block';controls.forEach(e=>e.style.display=on?'':'none');reset();cam.position.set(x-Math.sin(h)*9,4,z-Math.cos(h)*9)}
 document.getElementById('go').onclick=()=>{setRacing(true);document.getElementById('full').click()};
 document.getElementById('back').onclick=()=>setRacing(false);
 show();setRacing(false);
@@ -208,19 +268,28 @@ function loop(now){
   const slope=(q.y-p.y)/len*(along<0?-1:1)*(Math.sin(h)*tx+Math.cos(h)*tz);
 
   const d=-steer*Math.min(.5,40/Math.max(vx*vx,1)+.06);
-  if(racing)for(let i=0;i<8;i++)step(dt/8,gas,brake,d,slope,Math.abs(off)>8);
+  if(racing){count-=dt;if(count<=0)drive(dt)}
+  if(idx<N*.2&&lastIdx>N*.8)lap++;if(idx>N*.8&&lastIdx<N*.2)lap--;lastIdx=idx;
+  hand.rotation.z=steer*1.9;
+  if(racing&&count<=0)for(let i=0;i<8;i++)step(dt/8,gas,brake,d,slope,Math.abs(off)>8);
   if(Math.abs(off)>30){const push=off-Math.sign(off)*30;x-=n.x*push;z-=n.z*push;vx*=.9;vy=0}
 
   car.position.set(x,y,z);car.rotation.set(-Math.atan(slope),h,0);
   for(const w of wheels){w.w.rotation.x+=vx*dt/.42;if(w.front)w.pivot.rotation.y=d}
-  if(racing){
+  if(racing&&inside){
+    car.updateMatrixWorld();
+    cam.position.copy(car.localToWorld(new THREE.Vector3(.35,1.32,-.45)));
+    cam.lookAt(car.localToWorld(new THREE.Vector3(.35,1.05,10)));
+  }else if(racing){
     cam.position.lerp(new THREE.Vector3(x-Math.sin(h)*9,y+3.6-slope*9,z-Math.cos(h)*9),1-Math.exp(-dt*8));
     cam.lookAt(x+Math.sin(h)*6,y+1+slope*6,z+Math.cos(h)*6);
   }else{
     spin+=dt*.4;cam.position.set(x+Math.sin(spin)*8,y+3,z+Math.cos(spin)*8);cam.lookAt(x+Math.cos(spin)*2.5,y+.6,z-Math.sin(spin)*2.5);
   }
   const gear=1+[20,33,45,56,66].filter(t=>vx>t).length;
-  hud.textContent=racing?Math.round(Math.abs(vx)*3.6)+' km/h   Gear '+(rev?'R':gear)+'   '+fps+' FPS':'';
+  document.getElementById('msg').textContent=!racing?'':count>0?Math.min(3,Math.ceil(count)):count>-1?'GO':'';
+  const place=1+rivals.filter(c=>c.f>lap*N+idx).length;
+  hud.textContent=racing?'P'+place+'/'+(rivals.length+1)+'  Lap '+Math.max(1,lap+1)+'  '+Math.round(Math.abs(vx)*3.6)+' km/h   Gear '+(rev?'R':gear)+'   '+fps+' FPS':'';
   R.render(scene,cam);
 }
 requestAnimationFrame(loop);
