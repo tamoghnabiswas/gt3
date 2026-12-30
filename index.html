@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>GT3 Racer, stage 1</title>
+<title>GT3 Racer</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 canvas{display:block}
@@ -13,6 +13,12 @@ canvas{display:block}
 #hud{position:fixed;top:8px;left:16px;color:#fff;font-size:20px;text-shadow:0 1px 3px #000}
 #full{position:fixed;top:8px;right:16px;padding:10px}
 #turn{display:none;position:fixed;inset:0;background:#000;color:#fff;align-items:center;justify-content:center;z-index:5}
+#menu{position:fixed;inset:0 auto 0 0;width:min(360px,60%);padding:12px 20px;background:#101c2ecc;color:#fff;overflow:auto;z-index:4}
+#menu h1{font-size:24px;margin:0 0 8px}
+.row{display:flex;align-items:center;justify-content:space-between;margin:8px 0;text-align:center}
+.row button{width:48px;height:44px;font-size:18px}
+#go{width:100%;height:48px;font-size:20px;background:#ffb000;border:0;border-radius:6px}
+#full{right:16px}#back{position:fixed;top:8px;right:130px;padding:10px}
 @media (orientation:portrait) and (pointer:coarse){#turn{display:flex}}
 </style>
 </head>
@@ -21,6 +27,12 @@ canvas{display:block}
 <button id="full">Full screen</button>
 <svg id="wheel" viewBox="-50 -50 100 100"><circle r="42" fill="#0004" stroke="#fff" stroke-width="10"/><path d="M-40 0H40M0 0V40" stroke="#fff" stroke-width="7"/><circle r="11" fill="#c4151c"/><path d="M0 -47V-37" stroke="#ffb000" stroke-width="6"/></svg>
 <button class="b" id="brake">Brake</button><button class="b" id="gas">Gas</button>
+<button id="back">Menu</button>
+<div id="menu"><h1>GT3 Racer</h1>
+<div class="row"><button data-k="team" data-d="-1">◀</button><span id="team"></span><button data-k="team" data-d="1">▶</button></div>
+<div class="row"><button data-k="driver" data-d="-1">◀</button><span id="driver"></span><button data-k="driver" data-d="1">▶</button></div>
+<div class="row"><span>Track: Test loop (real circuits coming next)</span></div>
+<button id="go">Drive</button></div>
 <div id="turn">Turn your phone sideways</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
@@ -108,44 +120,85 @@ document.getElementById('full').onclick=async()=>{
   try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}
 };
 
-let x=150,z=0,h=0,v=0,steer=0,idx=0,last=performance.now(),frames=0,ft=0,fps=0;
+const TEAMS=[['Vortex',0xc4151c,0x16161a],['Falcon',0xf2c500,0x16161a],['Titan',0x1747b5,0xf2f2f2],['Nova',0xc3c9ce,0x0f7c80],['Cobra',0x116b37,0xc9a227],['Apex',0xf26a10,0x555a60],['Bolt',0x6a2ca0,0xf2f2f2],['Manta',0x18181c,0x00c8e0],['Rhino',0xf4f4f4,0xc4151c],['Comet',0x14245c,0xf0609a]];
+const NAMES=['A. Rossi','L. Meyer','K. Tanaka','M. Silva','J. Carter','P. Dubois','R. Sharma','E. Novak','S. Berg','D. Okafor','T. Vidal','N. Kowal','F. Marino','H. Larsen','C. Ortiz','V. Petrov','B. Walsh','I. Haddad','O. Lind','Y. Chen'];
+const paint=car.children.filter(m=>m.isMesh).map(m=>[m,m.material.color.getHex()]);
+const sel={team:0,driver:0};
+function show(){
+  const [name,a,b]=TEAMS[sel.team],n=sel.team*2+sel.driver;
+  document.getElementById('team').textContent='Team '+name;
+  document.getElementById('driver').textContent=NAMES[n]+'  #'+(n+2);
+  for(const [m,c] of paint){if(c===red)m.material.color.setHex(a);if(c===black)m.material.color.setHex(b)}
+}
+let x,z,h,vx,vy,r,steer,idx,ax=0,racing=false;
+function reset(){x=150;z=0;h=vx=vy=r=steer=idx=ax=0}
+for(const el of document.querySelectorAll('[data-k]'))el.onclick=()=>{const k=el.dataset.k,n=k==='team'?10:2;sel[k]=(sel[k]+Number(el.dataset.d)+n)%n;show()};
+const menu=document.getElementById('menu'),controls=[wheelEl,...document.querySelectorAll('.b'),document.getElementById('back')];
+function setRacing(on){racing=on;menu.style.display=on?'none':'block';controls.forEach(e=>e.style.display=on?'':'none');reset();cam.position.set(150,4,-9)}
+document.getElementById('go').onclick=()=>{setRacing(true);document.getElementById('full').click()};
+document.getElementById('back').onclick=()=>setRacing(false);
+show();setRacing(false);
+
+// Physics: two-axle model with tyre grip limits, weight transfer and downforce
+const M=1300,IZ=1800,L=1.35;
+function step(dt,gas,brake,d,slope,grass){
+  const mu=grass?.6:1.55,v=Math.max(vx,4);
+  const load=M*9.8/2+1.1*vx*vx,shift=Math.max(-2500,Math.min(2500,M*ax*.45/(2*L)));
+  const Nf=load-shift,Nr=load+shift;
+  let drive=gas?Math.min(11000,370000/v):0;
+  drive=Math.min(drive,.85*mu*Nr); // traction control
+  const stop=brake&&vx>.3?Math.min(19000,.95*mu*(Nf+Nr)):0; // ABS
+  const fxf=-stop*.6,fxr=drive-stop*.4;
+  const limit=(N,fx)=>Math.sqrt(Math.max((mu*N)**2-fx*fx,(.25*mu*N)**2));
+  const fyf=-limit(Nf,fxf)*Math.tanh(10*(Math.atan2(vy+L*r,v)-d));
+  const fyr=-limit(Nr,fxr)*Math.tanh(11*Math.atan2(vy-L*r,v));
+  const resist=vx>.2?.9*vx*vx+200+(grass?2500:0):0;
+  ax=(fxf+fxr-resist-fyf*Math.sin(d))/M-9.8*slope;
+  const ay=(fyf*Math.cos(d)+fyr)/M-vx*r;
+  r+=L*(fyf*Math.cos(d)-fyr)/IZ*dt;
+  // stability control: keep rotation close to what the tyres can hold
+  const rmax=.85*mu*(9.8+2.2*vx*vx/M)/v,want=Math.max(-rmax,Math.min(rmax,vx*Math.tan(d)/(2*L)));
+  r+=(want-r)*Math.min(1,dt*5);
+  if(Math.abs(vy)>.08*v)vy-=(vy-Math.sign(vy)*.08*v)*Math.min(1,dt*6);
+  vx=Math.max(0,vx+(ax+vy*r)*dt);vy+=ay*dt;
+  if(vx<3){const k=vx/3;r*=k;vy*=k;if(vx>.1)r+=(1-k)*vx*Math.tan(d)/(2*L)}
+  h+=r*dt;
+  x+=(Math.sin(h)*vx+Math.cos(h)*vy)*dt;z+=(Math.cos(h)*vx-Math.sin(h)*vy)*dt;
+}
+
+let last=performance.now(),frames=0,ft=0,fps=0,spin=0;
 function loop(now){
   requestAnimationFrame(loop);
   const real=(now-last)/1000,dt=Math.min(real,.05);last=now;
   frames++;ft+=real;if(ft>.5){fps=Math.round(frames/ft);frames=ft=0}
-  const gas=held.gas||keys.arrowup||keys.w,brake=held.brake||keys.arrowdown||keys.s;
+  const gas=racing&&(held.gas||keys.arrowup||keys.w),brake=racing&&(held.brake||keys.arrowdown||keys.s);
   const key=((keys.arrowright||keys.d)?1:0)-((keys.arrowleft||keys.a)?1:0);
   if(finger===null&&turn){turn*=Math.exp(-dt*9);if(Math.abs(turn)<.5)turn=0;wheelEl.style.transform=`rotate(${turn}deg)`}
   steer+=((key||turn/MAX)-steer)*Math.min(1,dt*(key?7:18));
 
-  // nearest point on the track
   let best=1e9,bi=idx;
-  for(let k=-12;k<=12;k++){const i=(idx+k+N)%N,d=(pts[i].x-x)**2+(pts[i].z-z)**2;if(d<best){best=d;bi=i}}
+  for(let k=-12;k<=12;k++){const i=(idx+k+N)%N,q=(pts[i].x-x)**2+(pts[i].z-z)**2;if(q<best){best=q;bi=i}}
   idx=bi;
   const p=pts[idx],n=sides[idx],tx=-n.z,tz=n.x;
   const along=(x-p.x)*tx+(z-p.z)*tz,off=(x-p.x)*n.x+(z-p.z)*n.z;
   const q=pts[(idx+(along<0?N-1:1))%N],len=Math.hypot(q.x-p.x,q.z-p.z);
   const y=p.y+(q.y-p.y)*Math.min(1,Math.abs(along)/len);
   const slope=(q.y-p.y)/len*(along<0?-1:1)*(Math.sin(h)*tx+Math.cos(h)*tz);
-  const grass=Math.abs(off)>8;
 
-  let a=(gas?Math.min(9,380/Math.max(v,1)):0)-.0011*v*v-9.8*slope;
-  if(brake)a-=14;
-  if(v>0)a-=grass?6+v*.12:.3;
-  v=Math.max(0,v+a*dt);
-  const grip=grass?7:15;
-  const angle=steer*.5/(1+v/30);
-  const yaw=Math.min(v*Math.tan(Math.abs(angle))/2.9,grip/Math.max(v,1))*Math.sign(angle);
-  h-=yaw*dt;
-  x+=Math.sin(h)*v*dt;z+=Math.cos(h)*v*dt;
-  if(Math.abs(off)>30){const push=off-Math.sign(off)*30;x-=n.x*push;z-=n.z*push;v*=.9}
+  const d=-steer*Math.min(.5,40/Math.max(vx*vx,1)+.06);
+  if(racing)for(let i=0;i<8;i++)step(dt/8,gas,brake,d,slope,Math.abs(off)>8);
+  if(Math.abs(off)>30){const push=off-Math.sign(off)*30;x-=n.x*push;z-=n.z*push;vx*=.9;vy=0}
 
   car.position.set(x,y,z);car.rotation.set(-Math.atan(slope),h,0);
-  for(const w of wheels){w.w.rotation.x+=v*dt/.42;if(w.front)w.pivot.rotation.y=-angle}
-  const goal=new THREE.Vector3(x-Math.sin(h)*9,y+3.6-slope*9,z-Math.cos(h)*9);
-  cam.position.lerp(goal,1-Math.exp(-dt*8));
-  cam.lookAt(x+Math.sin(h)*6,y+1+slope*6,z+Math.cos(h)*6);
-  hud.textContent=Math.round(v*3.6)+' km/h   '+fps+' FPS';
+  for(const w of wheels){w.w.rotation.x+=vx*dt/.42;if(w.front)w.pivot.rotation.y=d}
+  if(racing){
+    cam.position.lerp(new THREE.Vector3(x-Math.sin(h)*9,y+3.6-slope*9,z-Math.cos(h)*9),1-Math.exp(-dt*8));
+    cam.lookAt(x+Math.sin(h)*6,y+1+slope*6,z+Math.cos(h)*6);
+  }else{
+    spin+=dt*.4;cam.position.set(x+Math.sin(spin)*8,y+3,z+Math.cos(spin)*8);cam.lookAt(x+Math.cos(spin)*2.5,y+.6,z-Math.sin(spin)*2.5);
+  }
+  const gear=1+[20,33,45,56,66].filter(t=>vx>t).length;
+  hud.textContent=racing?Math.round(vx*3.6)+' km/h   Gear '+gear+'   '+fps+' FPS':'';
   R.render(scene,cam);
 }
 cam.position.set(150,4,-9);
