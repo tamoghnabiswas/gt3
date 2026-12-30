@@ -31,7 +31,7 @@ canvas{display:block}
 <div id="menu"><h1>GT3 Racer</h1>
 <div class="row"><button data-k="team" data-d="-1">◀</button><span id="team"></span><button data-k="team" data-d="1">▶</button></div>
 <div class="row"><button data-k="driver" data-d="-1">◀</button><span id="driver"></span><button data-k="driver" data-d="1">▶</button></div>
-<div class="row"><span>Track: Test loop (real circuits coming next)</span></div>
+<div class="row"><button data-k="track" data-d="1">◀</button><span id="track"></span><button data-k="track" data-d="1">▶</button></div>
 <button id="go">Drive</button></div>
 <div id="turn">Turn your phone sideways</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -51,10 +51,16 @@ scene.add(new THREE.HemisphereLight(0xffffff,0x446633,.8));
 const sun=new THREE.DirectionalLight(0xffffff,.6);sun.position.set(1,2,1);scene.add(sun);
 
 // Track: loop with a hill and a dip
-const N=600,pts=[];
+let N,pts,sides,trackG;
 const bump=(t,c)=>Math.exp(-(((t-c)/.45)**2));
-for(let i=0;i<N;i++){const t=i/N*Math.PI*2;pts.push(new THREE.Vector3(150*Math.cos(t),12*bump(t,1.57)-6*bump(t,4.5),100*Math.sin(t)))}
-const sides=pts.map((p,i)=>{const d=pts[(i+1)%N].clone().sub(pts[(i+N-1)%N]);return new THREE.Vector3(d.z,0,-d.x).normalize()});
+function testLoop(){N=600;pts=[];for(let i=0;i<N;i++){const t=i/N*Math.PI*2;pts.push(new THREE.Vector3(150*Math.cos(t),12*bump(t,1.57)-6*bump(t,4.5),100*Math.sin(t)))}}
+// Monza style: [east, north] points, approximate
+function monza(){
+  const m=[[0,0],[0,250],[0,480],[0,555],[28,585],[30,620],[10,660],[18,760],[85,880],[200,950],[320,960],[420,950],[446,922],[485,922],[580,908],[642,858],[650,785],[690,728],[665,680],[560,565],[450,420],[385,330],[345,292],[362,250],[320,215],[310,160],[310,0],[310,-300],[298,-420],[228,-500],[112,-510],[32,-430],[2,-300]];
+  const c=new THREE.CatmullRomCurve3(m.map(([e,n])=>new THREE.Vector3(-e*1.3,0,n*1.3)),true,'centripetal');
+  N=2000;pts=c.getSpacedPoints(N).slice(0,N);
+}
+function makeSides(){sides=pts.map((p,i)=>{const d=pts[(i+1)%N].clone().sub(pts[(i+N-1)%N]);return new THREE.Vector3(d.z,0,-d.x).normalize()})}
 function strip(a,b,lift,color){
   const v=[],c=[];
   for(let i=0;i<N;i++){
@@ -66,19 +72,24 @@ function strip(a,b,lift,color){
   g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));
   g.setAttribute('color',new THREE.Float32BufferAttribute(c,3));
   g.computeVertexNormals();
-  scene.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide})));
+  trackG.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide})));
 }
-strip(-35,35,-.15,i=>(i>>3)%2?0x3f8a3a:0x479441);
-strip(-7,7,0,i=>i<3?0xffffff:0x45474d);
-const kerb=i=>(i>>1)%2?0xffffff:0xd32222;
-strip(-8,-7,.03,kerb);strip(7,8,.03,kerb);
-const ground=new THREE.Mesh(new THREE.PlaneGeometry(900,900),new THREE.MeshLambertMaterial({color:0x3a7a35}));
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(6000,6000),new THREE.MeshLambertMaterial({color:0x3a7a35}));
 ground.rotation.x=-Math.PI/2;ground.position.y=-8;scene.add(ground);
 function box(w,h,d,color,x,y,z,parent){
   const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color}));
   m.position.set(x,y,z);(parent||scene).add(m);return m;
 }
-for(let i=0;i<N;i+=10)for(const s of [-14,14]){const p=pts[i],n=sides[i];box(.5,3,.5,i%20?0xeeeeee:0xffb000,p.x+n.x*s,p.y+1.5,p.z+n.z*s)}
+function buildTrack(k){
+  if(trackG){scene.remove(trackG);trackG.traverse(o=>{if(o.geometry){o.geometry.dispose();o.material.dispose()}})}
+  trackG=new THREE.Group();scene.add(trackG);
+  (k?monza:testLoop)();makeSides();ground.position.y=k?-.4:-8;
+  strip(-35,35,-.15,i=>(i>>3)%2?0x3f8a3a:0x479441);
+  strip(-7,7,0,i=>i<3?0xffffff:0x45474d);
+  const kerb=i=>(i>>1)%2?0xffffff:0xd32222;
+  strip(-8,-7,.03,kerb);strip(7,8,.03,kerb);
+  for(let i=0;i<N;i+=10)for(const s of [-14,14]){const p=pts[i],n=sides[i];box(.5,3,.5,i%20?0xeeeeee:0xffb000,p.x+n.x*s,p.y+1.5,p.z+n.z*s,trackG)}
+}
 
 // Car: front-engine GT3 style, long bonnet
 const car=new THREE.Group();car.rotation.order='YXZ';scene.add(car);
@@ -123,18 +134,20 @@ document.getElementById('full').onclick=async()=>{
 const TEAMS=[['Vortex',0xc4151c,0x16161a],['Falcon',0xf2c500,0x16161a],['Titan',0x1747b5,0xf2f2f2],['Nova',0xc3c9ce,0x0f7c80],['Cobra',0x116b37,0xc9a227],['Apex',0xf26a10,0x555a60],['Bolt',0x6a2ca0,0xf2f2f2],['Manta',0x18181c,0x00c8e0],['Rhino',0xf4f4f4,0xc4151c],['Comet',0x14245c,0xf0609a]];
 const NAMES=['A. Rossi','L. Meyer','K. Tanaka','M. Silva','J. Carter','P. Dubois','R. Sharma','E. Novak','S. Berg','D. Okafor','T. Vidal','N. Kowal','F. Marino','H. Larsen','C. Ortiz','V. Petrov','B. Walsh','I. Haddad','O. Lind','Y. Chen'];
 const paint=car.children.filter(m=>m.isMesh).map(m=>[m,m.material.color.getHex()]);
-const sel={team:0,driver:0};
+const sel={team:0,driver:0,track:0};
 function show(){
+  document.getElementById('track').textContent=['Test loop','Monza style'][sel.track];
   const [name,a,b]=TEAMS[sel.team],n=sel.team*2+sel.driver;
   document.getElementById('team').textContent='Team '+name;
   document.getElementById('driver').textContent=NAMES[n]+'  #'+(n+2);
   for(const [m,c] of paint){if(c===red)m.material.color.setHex(a);if(c===black)m.material.color.setHex(b)}
 }
-let x,z,h,vx,vy,r,steer,idx,ax=0,racing=false;
-function reset(){x=150;z=0;h=vx=vy=r=steer=idx=ax=0}
-for(const el of document.querySelectorAll('[data-k]'))el.onclick=()=>{const k=el.dataset.k,n=k==='team'?10:2;sel[k]=(sel[k]+Number(el.dataset.d)+n)%n;show()};
+let x,z,h,vx,vy,r,steer,idx,ax=0,racing=false,hold=0,rev=false;
+buildTrack(0);
+function reset(){x=pts[0].x;z=pts[0].z;vx=vy=r=steer=idx=ax=hold=0;rev=false;h=Math.atan2(pts[1].x-x,pts[1].z-z)}
+for(const el of document.querySelectorAll('[data-k]'))el.onclick=()=>{const k=el.dataset.k,n=k==='team'?10:2;sel[k]=(sel[k]+Number(el.dataset.d)+n)%n;show();if(k==='track'){buildTrack(sel.track);reset()}};
 const menu=document.getElementById('menu'),controls=[wheelEl,...document.querySelectorAll('.b'),document.getElementById('back')];
-function setRacing(on){racing=on;menu.style.display=on?'none':'block';controls.forEach(e=>e.style.display=on?'':'none');reset();cam.position.set(150,4,-9)}
+function setRacing(on){racing=on;menu.style.display=on?'none':'block';controls.forEach(e=>e.style.display=on?'':'none');reset();cam.position.set(x-Math.sin(h)*9,4,z-Math.cos(h)*9)}
 document.getElementById('go').onclick=()=>{setRacing(true);document.getElementById('full').click()};
 document.getElementById('back').onclick=()=>setRacing(false);
 show();setRacing(false);
@@ -142,6 +155,15 @@ show();setRacing(false);
 // Physics: two-axle model with tyre grip limits, weight transfer and downforce
 const M=1300,IZ=1800,L=1.35;
 function step(dt,gas,brake,d,slope,grass){
+  // hold the brake when stopped to select reverse
+  if(!rev&&brake&&!gas&&vx<.5){hold+=dt;if(hold>.35)rev=true}else hold=0;
+  if(rev){
+    vx=brake&&!gas?Math.max(-8,vx-4*dt):Math.min(0,vx+(gas?12:3)*dt);
+    if(vx>=0&&!brake)rev=false;
+    r=vx*Math.tan(d)/(2*L);vy=ax=0;h+=r*dt;
+    x+=Math.sin(h)*vx*dt;z+=Math.cos(h)*vx*dt;
+    return;
+  }
   const mu=grass?.6:1.55,v=Math.max(vx,4);
   const load=M*9.8/2+1.1*vx*vx,shift=Math.max(-2500,Math.min(2500,M*ax*.45/(2*L)));
   const Nf=load-shift,Nr=load+shift;
@@ -198,10 +220,9 @@ function loop(now){
     spin+=dt*.4;cam.position.set(x+Math.sin(spin)*8,y+3,z+Math.cos(spin)*8);cam.lookAt(x+Math.cos(spin)*2.5,y+.6,z-Math.sin(spin)*2.5);
   }
   const gear=1+[20,33,45,56,66].filter(t=>vx>t).length;
-  hud.textContent=racing?Math.round(vx*3.6)+' km/h   Gear '+gear+'   '+fps+' FPS':'';
+  hud.textContent=racing?Math.round(Math.abs(vx)*3.6)+' km/h   Gear '+(rev?'R':gear)+'   '+fps+' FPS':'';
   R.render(scene,cam);
 }
-cam.position.set(150,4,-9);
 requestAnimationFrame(loop);
 </script>
 </body>
